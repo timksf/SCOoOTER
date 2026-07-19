@@ -51,6 +51,18 @@ interface BackendIFC;
     // writes to the CSR file
     interface Put#(CsrWrite) csr_write;
 
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        method Bool debug_hart_quiescent(UInt#(TLog#(NUM_THREADS)) thread_id);
+        method Vector#(NUM_THREADS, Bit#(PCLEN)) debug_pc;
+        method Action debug_redirect(Vector#(NUM_THREADS, Maybe#(Bit#(PCLEN))) pc);
+        method Action debug_control(Vector#(NUM_THREADS, Bool) step, Vector#(NUM_THREADS, Bool) ebreakm);
+        method Vector#(NUM_THREADS, Maybe#(ScoooterDebugEvent)) debug_events;
+        method ActionValue#(Bit#(XLEN)) debug_read_register(UInt#(TLog#(NUM_THREADS)) thread_id, RADDR addr);
+        method Action debug_write_register(UInt#(TLog#(NUM_THREADS)) thread_id, RADDR addr, Bit#(XLEN) value);
+        method Maybe#(Bit#(XLEN)) debug_read_csr(UInt#(TLog#(NUM_THREADS)) thread_id, Bit#(12) addr);
+        method Action debug_write_csr(UInt#(TLog#(NUM_THREADS)) thread_id, Bit#(12) addr, Bit#(XLEN) value);
+    `endif
+
     // branch prediction efficacy tracing
     // used in simulation
     `ifdef EVA_BR
@@ -146,6 +158,17 @@ module mkBackend(BackendIFC) provisos (
     method Action reserve(Vector#(ISSUEWIDTH, RobEntry) data, Bit#(ISSUEWIDTH) mask) = rob.reserve(data, mask);
     method UInt#(TLog#(TAdd#(ROBDEPTH,1))) rob_free = rob.free();
     method UInt#(TLog#(ROBDEPTH)) current_tail_idx = rob.current_tail_idx();
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        method Bool debug_hart_quiescent(UInt#(TLog#(NUM_THREADS)) thread_id) = rob.hart_empty(thread_id);
+        method Vector#(NUM_THREADS, Bit#(PCLEN)) debug_pc = commit.debug_pc;
+        method Action debug_redirect(Vector#(NUM_THREADS, Maybe#(Bit#(PCLEN))) pc) = commit.debug_redirect(pc);
+        method Action debug_control(Vector#(NUM_THREADS, Bool) step, Vector#(NUM_THREADS, Bool) ebreakm) = commit.debug_control(step, ebreakm);
+        method Vector#(NUM_THREADS, Maybe#(ScoooterDebugEvent)) debug_events = commit.debug_events;
+        method ActionValue#(Bit#(XLEN)) debug_read_register(UInt#(TLog#(NUM_THREADS)) thread_id, RADDR addr) = regfile_arch.debug_read(thread_id, addr);
+        method Action debug_write_register(UInt#(TLog#(NUM_THREADS)) thread_id, RADDR addr, Bit#(XLEN) value) = regfile_arch.debug_write(thread_id, addr, value);
+        method Maybe#(Bit#(XLEN)) debug_read_csr(UInt#(TLog#(NUM_THREADS)) thread_id, Bit#(12) addr) = csrf.debug_read(thread_id, addr);
+        method Action debug_write_csr(UInt#(TLog#(NUM_THREADS)) thread_id, Bit#(12) addr, Bit#(XLEN) value) = csrf.debug_write(thread_id, addr, value);
+    `endif
 
     // training and redirection for branch prediction
     interface Get train = commit.train;

@@ -21,6 +21,24 @@ interface MemMappedIFC#(numeric type addrwidth);
     interface Server#(Tuple4#(UInt#(addrwidth), Bit#(XLEN), Bit#(4), Bit#(TAdd#(TLog#(NUM_CPU), 1))), Bit#(TAdd#(TLog#(NUM_CPU), 1))) mem_w;
 endinterface
 
+`ifndef SCOOOTER_DISABLE_DEBUG
+typedef struct {
+    Bit#(XLEN) dpc;
+    Bit#(3) cause;
+} ScoooterDebugEvent deriving(Bits, Eq, FShow);
+
+interface ScoooterDebugHartIFC;
+    method Action halt_request(Bool value);
+    method Action resume_request(Bool value);
+
+    method Bool halted;
+    method Bool running;
+
+    method ActionValue#(Bit#(XLEN)) read_register(Bit#(16) regno);
+    method Action write_register(Bit#(16) regno, Bit#(XLEN) value);
+endinterface
+`endif
+
 interface DaveAXIWrapper;
     (* prefix="axi_master_fetch" *)
     interface AXI4_Lite_Master_Rd_Fab#(XLEN, TMul#(XLEN, IFUINST)) imem_r;
@@ -74,6 +92,9 @@ interface DaveIFC;
         interface Vector#(NUM_CPU, DExIEIfc) dexie;
     `endif
 
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        interface Vector#(NUM_CPU, Vector#(NUM_THREADS, ScoooterDebugHartIFC)) debug_harts;
+    `endif
 endinterface
 
 // Toplevel interface to external world
@@ -100,6 +121,10 @@ interface Top;
 
     `ifdef DEXIE
         interface DExIEIfc dexie;
+    `endif
+
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        interface Vector#(NUM_THREADS, ScoooterDebugHartIFC) debug_harts;
     `endif
 endinterface
 
@@ -132,6 +157,10 @@ interface FetchIFC;
 
     (* always_ready, always_enabled *)
     method UInt#(TLog#(NUM_THREADS)) current_thread();
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        (* always_ready, always_enabled *)
+        method Action debug_stall(Vector#(NUM_THREADS, Bool) value);
+    `endif
 endinterface
 
 interface DecodeIFC;
@@ -159,6 +188,10 @@ interface IssueIFC;
     method Action rs_type(Vector#(NUM_RS, ExecUnitTag) in);
 
     method Vector#(NUM_RS, Maybe#(InstructionIssue)) get_issue();
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        (* always_ready, always_enabled *)
+        method Action debug_stall(Vector#(NUM_THREADS, Bool) value);
+    `endif
 endinterface
 
 interface ReservationStationPutIFC;
@@ -217,6 +250,9 @@ interface RobIFC;
     method ActionValue#(Vector#(ISSUEWIDTH, RobEntry)) get();
 
     method Action result_bus(Vector#(NUM_FU, Maybe#(Result)) res_bus);
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        method Bool hart_empty(UInt#(TLog#(NUM_THREADS)) thread_id);
+    `endif
 
     `ifdef DEXIE
         (* always_ready, always_enabled *)
@@ -233,6 +269,12 @@ interface CommitIFC;
     method Action trap_vectors(Vector#(NUM_THREADS, Tuple2#(Bit#(XLEN), Bit#(XLEN))) vecs);
     method ActionValue#(Vector#(NUM_THREADS, Maybe#(TrapDescription))) write_int_data();
     method Action ext_interrupt_mask(Vector#(NUM_THREADS, Bit#(3)) in);
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        method Vector#(NUM_THREADS, Bit#(PCLEN)) debug_pc;
+        method Action debug_redirect(Vector#(NUM_THREADS, Maybe#(Bit#(PCLEN))) pc);
+        method Action debug_control(Vector#(NUM_THREADS, Bool) step, Vector#(NUM_THREADS, Bool) ebreakm);
+        method Vector#(NUM_THREADS, Maybe#(ScoooterDebugEvent)) debug_events;
+    `endif
 
     `ifdef EVA_BR
         method UInt#(XLEN) correct_pred_br;
@@ -258,6 +300,10 @@ interface RegFileIFC;
     method Action write(Vector#(ISSUEWIDTH, Maybe#(RegWrite)) requests);
     //output of current arch registers, used in mispredict
     interface Server#(Vector#(TMul#(2, ISSUEWIDTH), RegRead), Vector#(TMul#(2, ISSUEWIDTH), Bit#(XLEN))) read_registers;
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        method ActionValue#(Bit#(XLEN)) debug_read(UInt#(TLog#(NUM_THREADS)) thread_id, RADDR addr);
+        method Action debug_write(UInt#(TLog#(NUM_THREADS)) thread_id, RADDR addr, Bit#(XLEN) value);
+    `endif
 endinterface
 
 interface RegFileEvoIFC;
@@ -298,6 +344,10 @@ interface CsrFileIFC;
     method Vector#(NUM_THREADS, Bit#(3)) ext_interrupt_mask();
     (* always_ready, always_enabled *)
     method Action hart_id(Bit#(TLog#(TMul#(NUM_CPU, NUM_THREADS))) in);
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        method Maybe#(Bit#(XLEN)) debug_read(UInt#(TLog#(NUM_THREADS)) thread_id, Bit#(12) addr);
+        method Action debug_write(UInt#(TLog#(NUM_THREADS)) thread_id, Bit#(12) addr, Bit#(XLEN) value);
+    `endif
 endinterface
 
 interface DExIETraceIfc;

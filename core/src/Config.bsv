@@ -4,6 +4,9 @@ package Config;
 // This is SCOoOTERs main configuration file
 // Here, you can change architectural decisions
 
+// Define SCOOOTER_DISABLE_DEBUG to remove the external debug interface and
+// its halt, step, and architectural-state access logic.
+
 
 // Set the number of instructions fetched per cycle
 // This modifies the width of the fetch bus
@@ -111,8 +114,17 @@ typedef 2 RASDEPTH;
 
 // Multithread options
 
+`ifdef SCOOOTER_NUM_THREADS
+typedef `SCOOOTER_NUM_THREADS NUM_THREADS; // number of threads per CPU
+`else
 typedef 1 NUM_THREADS; // number of threads per CPU
+`endif
+
+`ifdef SCOOOTER_NUM_CPU
+typedef `SCOOOTER_NUM_CPU NUM_CPU; // number of CPUs
+`else
 typedef 1 NUM_CPU; // number of CPUs
+`endif
 
 // ADVANCED OPTIONS
 

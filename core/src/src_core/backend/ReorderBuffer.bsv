@@ -41,6 +41,7 @@ interface RobRowIFC;
 
     // connection to result bus for result reading
     method Action result_bus(Vector#(NUM_FU, Maybe#(Result)) res_bus);
+    method Bool contains_thread(UInt#(TLog#(NUM_THREADS)) thread_id);
 endinterface
 
 // single entry inside the ROB
@@ -151,6 +152,7 @@ module mkReorderBufferRow#(Integer base_id, Integer id_inc, Integer pos)(RobRowI
     // report status
     method Bool empty() = !occupied_r[0];
     method Bool ready() = occupied_r[0] && ready_r[0];
+    method Bool contains_thread(UInt#(TLog#(NUM_THREADS)) thread_id) = occupied_r[0] && entry_r.thread_id == thread_id;
 
 endmodule
 
@@ -173,6 +175,7 @@ interface RobBankIFC;
 
     // idx of next instruction to be dequeued
     method UInt#(TLog#(ROB_BANK_DEPTH)) current_tail_idx;
+    method Bool contains_thread(UInt#(TLog#(NUM_THREADS)) thread_id);
 endinterface
 
 module mkReorderBufferBank#(Integer base_id, Integer id_inc)(RobBankIFC) provisos (
@@ -218,6 +221,13 @@ module mkReorderBufferBank#(Integer base_id, Integer id_inc)(RobBankIFC) proviso
 
     // return current tail id
     method UInt#(TLog#(ROB_BANK_DEPTH)) current_tail_idx = local_tail;
+    method Bool contains_thread(UInt#(TLog#(NUM_THREADS)) thread_id);
+        Bool found = False;
+        for(Integer i = 0; i < valueOf(ROB_BANK_DEPTH); i = i + 1) begin
+            found = found || rows[i].contains_thread(thread_id);
+        end
+        return found;
+    endmethod
 endmodule
 
 // full reorder buffer consisting of multiple banks
@@ -343,6 +353,16 @@ module mkReorderBufferNew(RobIFC) provisos (
         for(Integer i = 0; i < valueOf(ISSUEWIDTH); i=i+1)
             robbank[i].result_bus(res_bus);
     endmethod
+
+    `ifndef SCOOOTER_DISABLE_DEBUG
+    method Bool hart_empty(UInt#(TLog#(NUM_THREADS)) thread_id);
+        Bool empty = True;
+        for(Integer i = 0; i < valueOf(ISSUEWIDTH); i = i + 1) begin
+            empty = empty && !robbank[i].contains_thread(thread_id);
+        end
+        return empty;
+    endmethod
+    `endif
 
     // information for the DExIE control flow integrity engine
     `ifdef DEXIE

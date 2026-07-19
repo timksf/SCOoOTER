@@ -183,7 +183,7 @@ module mkStoreBuffer(StoreBufferIFC);
     endinterface
 
     // signal empty/full buffer to outside
-    method Bool empty() = internal_buf.empty() && pending_buf.notFull();
+    method Bool empty() = internal_buf.empty() && !pending_buf.notEmpty();
     method Bool full() = internal_buf.full();
 endmodule
 

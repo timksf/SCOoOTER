@@ -152,6 +152,30 @@ module mkCSRFile(CsrFileIFC) provisos (
             mhartid[i][1] <= extend(in) + fromInteger(i);
     endmethod
 
+    `ifndef SCOOOTER_DISABLE_DEBUG
+    method Maybe#(Bit#(XLEN)) debug_read(UInt#(thread_idx_t) thread_id, Bit#(12) addr);
+        let ehr_maybe = get_csr_rd(addr, thread_id);
+        if(ehr_maybe matches tagged Valid .r) begin
+            return tagged Valid r[0];
+        end
+        else begin
+            return tagged Invalid;
+        end
+    endmethod
+    method Action debug_write(UInt#(thread_idx_t) thread_id, Bit#(12) addr, Bit#(XLEN) value);
+        let ehr_maybe = get_csr_wr(addr, thread_id);
+        if(ehr_maybe matches tagged Valid .r) begin
+            Bit#(XLEN) write_data = case(addr)
+                'h300: {0, 2'b11, 3'b0, 1'b1, 3'b0, value[3], 3'b00};
+                'h304: {0, value[11], 3'b0, value[7], 3'b0, value[3], 3'b0};
+                'h341: {value[valueOf(XLEN) - 1 : 2], 2'b00};
+                default: value;
+            endcase;
+            r[0] <= write_data;
+        end
+    endmethod
+    `endif
+
 
 endmodule
 

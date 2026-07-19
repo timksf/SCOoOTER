@@ -73,6 +73,9 @@ Wire#(Bit#(ISSUEWIDTH)) inst_in_valid <- mkWire();
 //wires to transport data from ROB
 Wire#(UInt#(TLog#(TAdd#(ROBDEPTH,1)))) rob_free_w <- mkBypassWire();
 Reg#(UInt#(TLog#(ROBDEPTH))) rob_idx_w <- mkReg(0);
+`ifndef SCOOOTER_DISABLE_DEBUG
+Wire#(Vector#(NUM_THREADS, Bool)) debug_stall_w <- mkDWire(replicate(False));
+`endif
 
 //wires to transport signals from RS
 Wire#(Vector#(NUM_RS, Bool)) rdy_inst_vec <- mkWire();
@@ -90,6 +93,7 @@ Vector#(ISSUEWIDTH, UInt#(size_logidx_t)) rob_entry_idx_v = Vector::genWith(gene
 Wire#(Vector#(TMul#(2, ISSUEWIDTH), EvoResponse)) gathered_operands <- mkWire();
 Vector#(TMul#(2, ISSUEWIDTH), RWire#(UInt#(size_logidx_t))) cross_dependant_operands <- replicateM(mkRWire());
 Wire#(Bit#(ISSUEWIDTH)) can_issue_mask <- mkWire();
+Wire#(Bit#(ISSUEWIDTH)) decode_deq_mask <- mkWire();
 Wire#(Vector#(ISSUEWIDTH, UInt#(rs_log_t))) needed_rs_idx_w <- mkWire();
 Wire#(Vector#(TMul#(2, ISSUEWIDTH), RegRead)) req_addrs <- mkWire();
 
@@ -192,12 +196,23 @@ rule count_possible_issue;
     function Bool is_in_bound(UInt#(TLog#(TAdd#(ROBDEPTH,1))) free, Integer idx) = fromInteger(idx) < free;
     Bit#(ISSUEWIDTH) can_enq_rob = pack(Vector::genWith(is_in_bound(rob_free_w)));
 
+    Bit#(ISSUEWIDTH) debug_drop_mask = 0;
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        for(Integer i = 0; i < valueOf(ISSUEWIDTH); i = i + 1) begin
+            if(inst_in_valid[i] == 1 && debug_stall_w[instructions[i].thread_id]) begin
+                debug_drop_mask[i] = 1;
+                can_issue[i] = False;
+            end
+        end
+    `endif
+
     // modify can_issue
     can_issue = unpack(pack(can_issue) & can_enq_rob & inst_in_valid);
     let max_issue = Vector::countElem(True, can_issue);
 
     // broadcast gathered insights
     can_issue_mask <= pack(can_issue);
+    decode_deq_mask <= pack(can_issue) | debug_drop_mask;
     needed_rs_idx_w <= needed_rs_idx;
 endrule
 
@@ -379,8 +394,11 @@ interface PutSC decoded_inst;
         inst_in <= dec.instructions;
         inst_in_valid <= dec.instruction_valid;
     endmethod
-    method Bit#(ISSUEWIDTH) deq() = can_issue_mask;
+    method Bit#(ISSUEWIDTH) deq() = decode_deq_mask;
 endinterface
+`ifndef SCOOOTER_DISABLE_DEBUG
+method Action debug_stall(Vector#(NUM_THREADS, Bool) value) = debug_stall_w._write(value);
+`endif
 // read registers
 interface Client read_registers;
     interface Get request;

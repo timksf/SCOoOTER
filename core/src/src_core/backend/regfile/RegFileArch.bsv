@@ -77,6 +77,25 @@ module mkRegFileAriane(RegFileIFC) provisos (
         endinterface
     endinterface
 
+    `ifndef SCOOOTER_DISABLE_DEBUG
+    method ActionValue#(Bit#(XLEN)) debug_read(UInt#(TLog#(NUM_THREADS)) thread_id, RADDR addr);
+        actionvalue
+            if(addr == 0) begin
+                return 0;
+            end
+            else begin
+                regfile[thread_id].rd[0].request(addr);
+                return regfile[thread_id].rd[0].response();
+            end
+        endactionvalue
+    endmethod
+    method Action debug_write(UInt#(TLog#(NUM_THREADS)) thread_id, RADDR addr, Bit#(XLEN) value);
+        if(addr != 0) begin
+            regfile[thread_id].wr[0].request(addr, value);
+        end
+    endmethod
+    `endif
+
 endmodule
 
 
@@ -141,6 +160,17 @@ module mkRegFile(RegFileIFC) provisos (
             endmethod
         endinterface
     endinterface
+
+    `ifndef SCOOOTER_DISABLE_DEBUG
+    method ActionValue#(Bit#(XLEN)) debug_read(UInt#(TLog#(NUM_THREADS)) thread_id, RADDR addr);
+        return addr == 0 ? 0 : regs[thread_id][addr - 1][0];
+    endmethod
+    method Action debug_write(UInt#(TLog#(NUM_THREADS)) thread_id, RADDR addr, Bit#(XLEN) value);
+        if(addr != 0) begin
+            regs[thread_id][addr - 1][valueOf(ISSUEWIDTH)] <= value;
+        end
+    endmethod
+    `endif
 
 endmodule
 

@@ -67,7 +67,7 @@ Vector#(NUM_THREADS, Wire#(Bit#(XLEN))) trap_return_w <- replicateM(mkBypassWire
 Vector#(NUM_THREADS, Array#(Reg#(Bool))) int_in_process_r <- replicateM(mkCReg(2, False));
 
 // save next PC from previous cycle for exceptions
-Vector#(NUM_THREADS, Array#(Reg#(Tuple2#(Bit#(PCLEN), Bit#(RAS_EXTRA))))) next_pc_r <- replicateM(mkCRegU(2));
+Vector#(NUM_THREADS, Array#(Reg#(Tuple2#(Bit#(PCLEN), Bit#(RAS_EXTRA))))) next_pc_r <- replicateM(mkCReg(2, tuple2(fromInteger(valueOf(RESETVEC) / 4), unpack(0))));
 
 // PC redirection signals for internal exceptions and external interrupts
 Vector#(NUM_THREADS, RWire#(Tuple2#(Bit#(PCLEN), Bit#(RAS_EXTRA)))) redirect_pc_w_exc <- replicateM(mkRWire());
@@ -85,6 +85,17 @@ Vector#(NUM_THREADS, Wire#(Bit#(3))) int_in <- replicateM(mkBypassWire());
 // outgoing branch prediction training signals
 FIFO#(Vector#(ISSUEWIDTH, Maybe#(TrainPrediction))) branch_train <- mkPipelineFIFO();
 
+`ifndef SCOOOTER_DISABLE_DEBUG
+Vector#(NUM_THREADS, Wire#(Bool)) debug_step_w <- replicateM(mkDWire(False));
+Vector#(NUM_THREADS, Wire#(Bool)) debug_ebreakm_w <- replicateM(mkDWire(False));
+Vector#(NUM_THREADS, RWire#(ScoooterDebugEvent)) debug_event_w <- replicateM(mkRWire());
+Reg#(Vector#(NUM_THREADS, Maybe#(ScoooterDebugEvent))) rg_debug_events <- mkReg(replicate(tagged Invalid));
+
+rule r_latch_debug_events;
+    rg_debug_events <= Vector::map(get_r_wire, debug_event_w);
+endrule
+`endif
+
 // helper function to convert ROB entry to branch predictor training info
 function Maybe#(TrainPrediction) rob_entry_to_train(RobEntry re);
     Maybe#(TrainPrediction) out;
@@ -100,7 +111,11 @@ for(Integer i = 0; i < valueOf(NUM_THREADS); i=i+1) // per thread
     `ifdef DEXIE
         (!dx_allow_int);
     `else
-        (int_in[i] == 0 || int_in_process_r[i][1]); // no external interrupt or currently handled int
+        (int_in[i] == 0 || int_in_process_r[i][1]
+        `ifndef SCOOOTER_DISABLE_DEBUG
+            || debug_step_w[i]
+        `endif
+        ); // no external interrupt or currently handled int
     `endif
         if(redirect_pc_w_exc[i].wget() matches tagged Valid .v) begin // if an interrupt redirtection address is available
             epoch[i] <= epoch[i] + 1; // increment epoch
@@ -135,7 +150,11 @@ for(Integer i = 0; i < valueOf(NUM_THREADS); i=i+1) // per thread
     `ifdef DEXIE
         (dx_allow_int); // no interrupt in progress and incoming interrupt signal set
     `else
-        (int_in[i] != 0 && !int_in_process_r[i][1]);
+        (int_in[i] != 0 && !int_in_process_r[i][1]
+        `ifndef SCOOOTER_DISABLE_DEBUG
+            && !debug_step_w[i]
+        `endif
+        );
     `endif
         dbg_print(Commit, $format("Interrupt!"));
         epoch[i] <= epoch[i] + 1; // increase epoch
@@ -191,6 +210,14 @@ method Action consume_instructions(Vector#(ISSUEWIDTH, RobEntry) instructions, U
         let inst_thread_id = instructions[i].thread_id; // get thread id of instruction
     
         if(instructions[i].epoch == epoch[inst_thread_id] && fromInteger(i) < count) begin // check that instruction is valid and has correct epoch
+            Bool debug_step = False;
+            `ifndef SCOOOTER_DISABLE_DEBUG
+                debug_step = debug_step_w[inst_thread_id];
+            `endif
+            Maybe#(Tuple2#(Bit#(PCLEN), Bit#(RAS_EXTRA))) debug_redirect_value = tagged Invalid;
+            `ifndef SCOOOTER_DISABLE_DEBUG
+                Maybe#(ScoooterDebugEvent) debug_event_value = tagged Invalid;
+            `endif
 
             // write flushed instructions to the pipeline log
             `ifdef LOG_PIPELINE
@@ -205,43 +232,72 @@ method Action consume_instructions(Vector#(ISSUEWIDTH, RobEntry) instructions, U
             if(!done[inst_thread_id]) begin
                 // handle exceptions
                 if(instructions[i].result matches tagged Except .e) begin
-                    instructions[i].next_pc = truncateLSB(tvec[inst_thread_id]);
-                    instructions[i].pred_pc = ~truncateLSB(tvec[inst_thread_id]); // force redirect, pred and next pc are guaranteed to be different
-                    Bit#(31) except_code = extend(pack(e)); // generate exception code for mcause
-                    // write MCAUSE register
-                    `ifdef RVFI
-                        // RVFI needs memory address passed
-                        mcause_exc[inst_thread_id].wset(tuple3( {1'b0, except_code} , instructions[i].pc, pack(instructions[i].mem_addr)));
-                    `else
-                        mcause_exc[inst_thread_id].wset(tuple3( {1'b0, except_code} , instructions[i].pc, 32'hdeadbeef));
+                    Bool debug_breakpoint = False;
+                    `ifndef SCOOOTER_DISABLE_DEBUG
+                        debug_breakpoint = e == BREAKPOINT && debug_ebreakm_w[inst_thread_id];
                     `endif
-                    // log exception if commit logging is on
-                    dbg_print(Commit, $format("EXCEPT: ", fshow(instructions[i])));
 
-                    // special handling for ECALL instruction - only required for logging
-                    if (e == ECALL_M) begin
-                        int_in_process_r[inst_thread_id][0] <= True;
-                        dbg_print(Commit, $format("Ecall!"));
-                        `ifdef RVFI
-                            // generate RVFI frame
-                            RVFIBus rvfi_i = unpack(0);
-                            rvfi_i.valid = True;
-                            rvfi_i.order = count_insts[instructions[i].thread_id][i];
-                            rvfi_i.intr = first_trap[i];
-                            rvfi_i.trap = (instructions[i].result matches tagged Except .e ? True : False);
-                            rvfi_i.dbg = False;
-                            rvfi_i.mode = 3;
-                            rvfi_i.pc_rdata = {instructions[i].pc, 2'b00};
-                            rvfi_i.pc_wdata = {instructions[i].next_pc, 2'b00};
-                            rvfi_i.rd1_addr = 0;
-                            rvfi_i.insn = instructions[i].iword;
-                            rvfi_i.thread_id = instructions[i].thread_id;
-                            rvfi[i] <= rvfi_i;
-                            first_trap[i] <= False;
-                            count_insts[instructions[i].thread_id][i] <= count_insts[instructions[i].thread_id][i]+1;
+                    if(debug_breakpoint) begin
+                        instructions[i].next_pc = instructions[i].pc;
+                        debug_redirect_value = tagged Valid tuple2(instructions[i].pc, instructions[i].ras);
+                        next_pc_local[inst_thread_id] = tuple2(instructions[i].pc, instructions[i].ras);
+                        done[inst_thread_id] = True;
+                        `ifndef SCOOOTER_DISABLE_DEBUG
+                            debug_event_value = tagged Valid ScoooterDebugEvent {
+                                dpc: {instructions[i].pc, 2'b00},
+                                cause: 1
+                            };
                         `endif
+                    end
+                    else begin
+                        instructions[i].next_pc = truncateLSB(tvec[inst_thread_id]);
+                        instructions[i].pred_pc = ~truncateLSB(tvec[inst_thread_id]); // force redirect, pred and next pc are guaranteed to be different
+                        Bit#(31) except_code = extend(pack(e)); // generate exception code for mcause
+                        // write MCAUSE register
+                        `ifdef RVFI
+                            // RVFI needs memory address passed
+                            mcause_exc[inst_thread_id].wset(tuple3( {1'b0, except_code} , instructions[i].pc, pack(instructions[i].mem_addr)));
+                        `else
+                            mcause_exc[inst_thread_id].wset(tuple3( {1'b0, except_code} , instructions[i].pc, 32'hdeadbeef));
+                        `endif
+                        // log exception if commit logging is on
+                        dbg_print(Commit, $format("EXCEPT: ", fshow(instructions[i])));
 
+                        // special handling for ECALL instruction - only required for logging
+                        if (e == ECALL_M) begin
+                            int_in_process_r[inst_thread_id][0] <= True;
+                            dbg_print(Commit, $format("Ecall!"));
+                            `ifdef RVFI
+                                // generate RVFI frame
+                                RVFIBus rvfi_i = unpack(0);
+                                rvfi_i.valid = True;
+                                rvfi_i.order = count_insts[instructions[i].thread_id][i];
+                                rvfi_i.intr = first_trap[i];
+                                rvfi_i.trap = (instructions[i].result matches tagged Except .e ? True : False);
+                                rvfi_i.dbg = False;
+                                rvfi_i.mode = 3;
+                                rvfi_i.pc_rdata = {instructions[i].pc, 2'b00};
+                                rvfi_i.pc_wdata = {instructions[i].next_pc, 2'b00};
+                                rvfi_i.rd1_addr = 0;
+                                rvfi_i.insn = instructions[i].iword;
+                                rvfi_i.thread_id = instructions[i].thread_id;
+                                rvfi[i] <= rvfi_i;
+                                first_trap[i] <= False;
+                                count_insts[instructions[i].thread_id][i] <= count_insts[instructions[i].thread_id][i]+1;
+                            `endif
+                        end
 
+                        if(debug_step) begin
+                            debug_redirect_value = tagged Valid tuple2(instructions[i].next_pc, instructions[i].ras);
+                            next_pc_local[inst_thread_id] = tuple2(instructions[i].next_pc, instructions[i].ras);
+                            done[inst_thread_id] = True;
+                            `ifndef SCOOOTER_DISABLE_DEBUG
+                                debug_event_value = tagged Valid ScoooterDebugEvent {
+                                    dpc: {instructions[i].next_pc, 2'b00},
+                                    cause: 4
+                                };
+                            `endif
+                        end
                     end
 
                 end else // not an exception and valid instruction
@@ -305,26 +361,45 @@ method Action consume_instructions(Vector#(ISSUEWIDTH, RobEntry) instructions, U
                         end
                     end
 
-                    // handle control flow redirect on wrong predictions
-                    if(instructions[i].next_pc != instructions[i].pred_pc) begin
+                    // handle control flow redirects and flush younger instructions while stepping
+                    if(instructions[i].next_pc != instructions[i].pred_pc || debug_step) begin
                         // generate mispredict signal for IFU
-                        redirect_pc_w_exc[inst_thread_id].wset(tuple2(instructions[i].next_pc, instructions[i].ras));
+                        debug_redirect_value = tagged Valid tuple2(instructions[i].next_pc, instructions[i].ras);
                         done[inst_thread_id] = True; // do not consume further instructions from this thread since they are false-path
                         // log branch prediction history
-                        if(instructions[i].br) dbg_print(History, $format(" %b %b ", instructions[i].history, instructions[i].pc+1 != instructions[i].next_pc, fshow(instructions[i])));
+                        if(instructions[i].next_pc != instructions[i].pred_pc && instructions[i].br) dbg_print(History, $format(" %b %b ", instructions[i].history, instructions[i].pc+1 != instructions[i].next_pc, fshow(instructions[i])));
                         // evaluate quality of branch prediction
                         `ifdef EVA_BR
-                            if(instructions[i].br)
-                                wrong_pred_br_local = wrong_pred_br_local + 1;
-                            else
-                                wrong_pred_j_local = wrong_pred_j_local + 1;
+                            if(instructions[i].next_pc != instructions[i].pred_pc) begin
+                                if(instructions[i].br)
+                                    wrong_pred_br_local = wrong_pred_br_local + 1;
+                                else
+                                    wrong_pred_j_local = wrong_pred_j_local + 1;
+                            end
                         `endif
                     end
 
                     //update next_pc
                     next_pc_local[inst_thread_id] = tuple2(instructions[i].next_pc, instructions[i].ras);
 
+                    `ifndef SCOOOTER_DISABLE_DEBUG
+                        if(debug_step) begin
+                            debug_event_value = tagged Valid ScoooterDebugEvent {
+                                dpc: {instructions[i].next_pc, 2'b00},
+                                cause: 4
+                            };
+                        end
+                    `endif
+
                 end
+                if(debug_redirect_value matches tagged Valid .redirect) begin
+                    redirect_pc_w_exc[inst_thread_id].wset(redirect);
+                end
+                `ifndef SCOOOTER_DISABLE_DEBUG
+                    if(debug_event_value matches tagged Valid .debug_event) begin
+                        debug_event_w[inst_thread_id].wset(debug_event);
+                    end
+                `endif
             // write DExIE trace
             `ifdef DEXIE
                 Bool interrupt_allowed_constraint1 = instructions[i].dexie_type matches tagged Memory &&& int_in[i] != 0 &&& (!int_in_process_r[i][0]) ? True : False;
@@ -401,6 +476,33 @@ endmethod
 method Action ext_interrupt_mask(Vector#(NUM_THREADS, Bit#(3)) in);
     Vector::writeVReg(int_in, in);
 endmethod
+
+`ifndef SCOOOTER_DISABLE_DEBUG
+method Vector#(NUM_THREADS, Bit#(PCLEN)) debug_pc;
+    Vector#(NUM_THREADS, Bit#(PCLEN)) value = ?;
+    for(Integer i = 0; i < valueOf(NUM_THREADS); i = i + 1) begin
+        value[i] = tpl_1(next_pc_r[i][1]);
+    end
+    return value;
+endmethod
+
+method Action debug_redirect(Vector#(NUM_THREADS, Maybe#(Bit#(PCLEN))) pc);
+    for(Integer i = 0; i < valueOf(NUM_THREADS); i = i + 1) begin
+        if(pc[i] matches tagged Valid .value) begin
+            let ras = tpl_2(next_pc_r[i][1]);
+            redirect_pc_w_exc[i].wset(tuple2(value, ras));
+            next_pc_r[i][1] <= tuple2(value, ras);
+        end
+    end
+endmethod
+
+method Action debug_control(Vector#(NUM_THREADS, Bool) step, Vector#(NUM_THREADS, Bool) ebreakm);
+    Vector::writeVReg(debug_step_w, step);
+    Vector::writeVReg(debug_ebreakm_w, ebreakm);
+endmethod
+
+method Vector#(NUM_THREADS, Maybe#(ScoooterDebugEvent)) debug_events = rg_debug_events;
+`endif
 
 // output for register writes to regfile
 method ActionValue#(Vector#(ISSUEWIDTH, Maybe#(RegWrite))) get_write_requests;

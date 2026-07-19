@@ -24,6 +24,12 @@ module mkDave(DaveIFC);
 
     // instantiate cores
     Vector#(NUM_CPU, Top) cores <- replicateM(mkSCOOOTER_riscv());
+    `ifndef SCOOOTER_DISABLE_DEBUG
+    Vector#(NUM_CPU, Vector#(NUM_THREADS, ScoooterDebugHartIFC)) debug_hart_ports;
+    for(Integer i = 0; i < valueOf(NUM_CPU); i = i + 1) begin
+        debug_hart_ports[i] = cores[i].debug_harts;
+    end
+    `endif
 
     // connect arbiters to cores
     for(Integer i = 0; i < valueOf(NUM_CPU); i=i+1) begin
@@ -60,6 +66,10 @@ module mkDave(DaveIFC);
         method UInt#(XLEN) wrong_pred_br = cores[0].wrong_pred_br;
         method UInt#(XLEN) correct_pred_j = cores[0].correct_pred_j;
         method UInt#(XLEN) wrong_pred_j = cores[0].wrong_pred_j;
+    `endif
+
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        interface debug_harts = debug_hart_ports;
     `endif
 
 

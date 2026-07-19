@@ -26,6 +26,9 @@ interface FrontendIFC;
     method Action redirect(Vector#(NUM_THREADS, Maybe#(Tuple2#(Bit#(PCLEN), Bit#(RAS_EXTRA)))) in);
     interface GetSC#(DecodeResponse, Bit#(ISSUEWIDTH)) decoded_inst;
     interface Put#(Vector#(ISSUEWIDTH, Maybe#(TrainPrediction))) train;
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        method Action debug_stall(Vector#(NUM_THREADS, Bool) value);
+    `endif
 endinterface
 
 `ifdef SYNTH_SEPARATE_BLOCKS
@@ -81,6 +84,9 @@ module mkFrontend(FrontendIFC);
 
     // port to instruction memory
     interface read_inst = ifu.read;
+    `ifndef SCOOOTER_DISABLE_DEBUG
+        method Action debug_stall(Vector#(NUM_THREADS, Bool) value) = ifu.debug_stall(value);
+    `endif
 endmodule
 
 endpackage
