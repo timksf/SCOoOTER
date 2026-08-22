@@ -82,7 +82,7 @@ module mkFetch(FetchIFC) provisos(
 
     // change thread to fetch for every cycle
     Reg#(UInt#(thread_id_t)) current_thread_r <- mkReg(0);
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
     Wire#(Vector#(NUM_THREADS, Bool)) debug_stall_w <- mkDWire(replicate(False));
     `endif
     rule advance_thread;
@@ -97,7 +97,7 @@ module mkFetch(FetchIFC) provisos(
     //Implicit condition: Fires if the previous read has been evaluated
     // Due to the PC FIFO
     rule requestRead
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
         if(!debug_stall_w[current_thread_r])
     `endif
     ;
@@ -338,7 +338,7 @@ module mkFetch(FetchIFC) provisos(
 
     // output currently handled thread
     method UInt#(TLog#(NUM_THREADS)) current_thread() = current_thread_r._read();
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
         method Action debug_stall(Vector#(NUM_THREADS, Bool) value) = debug_stall_w._write(value);
     `endif
 endmodule

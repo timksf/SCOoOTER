@@ -77,7 +77,7 @@ module mkRegFileAriane(RegFileIFC) provisos (
         endinterface
     endinterface
 
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
     method ActionValue#(Bit#(XLEN)) debug_read(UInt#(TLog#(NUM_THREADS)) thread_id, RADDR addr);
         actionvalue
             if(addr == 0) begin
@@ -161,7 +161,7 @@ module mkRegFile(RegFileIFC) provisos (
         endinterface
     endinterface
 
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
     method ActionValue#(Bit#(XLEN)) debug_read(UInt#(TLog#(NUM_THREADS)) thread_id, RADDR addr);
         return addr == 0 ? 0 : regs[thread_id][addr - 1][0];
     endmethod

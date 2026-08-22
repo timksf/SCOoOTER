@@ -4,8 +4,8 @@ package Config;
 // This is SCOoOTERs main configuration file
 // Here, you can change architectural decisions
 
-// Define SCOOOTER_DISABLE_DEBUG to remove the external debug interface and
-// its halt, step, and architectural-state access logic.
+// Define SCOOOTER_DEBUG to add the external debug interface and its halt,
+// step, reset, and architectural-state access logic.
 
 
 // Set the number of instructions fetched per cycle

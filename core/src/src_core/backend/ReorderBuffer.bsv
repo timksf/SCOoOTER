@@ -354,7 +354,7 @@ module mkReorderBufferNew(RobIFC) provisos (
             robbank[i].result_bus(res_bus);
     endmethod
 
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
     method Bool hart_empty(UInt#(TLog#(NUM_THREADS)) thread_id);
         Bool empty = True;
         for(Integer i = 0; i < valueOf(ISSUEWIDTH); i = i + 1) begin

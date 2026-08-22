@@ -14,6 +14,9 @@ SCOoOTER supports the following features:
 
 Many features are configurable:
 
+Debug support is enabled by defining `SCOOOTER_DEBUG`. Its hardware interface
+is described in [`debug_interface.md`](../debug_interface.md).
+
 | Configuration option | Explanation |
 |----------------------|-------------|
 | IFUINST              | Amount of instructions fetched per cycle. This option increases IFU complexity and the bus width of the instruction bus. |

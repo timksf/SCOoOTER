@@ -85,7 +85,7 @@ Vector#(NUM_THREADS, Wire#(Bit#(3))) int_in <- replicateM(mkBypassWire());
 // outgoing branch prediction training signals
 FIFO#(Vector#(ISSUEWIDTH, Maybe#(TrainPrediction))) branch_train <- mkPipelineFIFO();
 
-`ifndef SCOOOTER_DISABLE_DEBUG
+`ifdef SCOOOTER_DEBUG
 Vector#(NUM_THREADS, Wire#(Bool)) debug_step_w <- replicateM(mkDWire(False));
 Vector#(NUM_THREADS, Wire#(Bool)) debug_ebreakm_w <- replicateM(mkDWire(False));
 Vector#(NUM_THREADS, RWire#(ScoooterDebugEvent)) debug_event_w <- replicateM(mkRWire());
@@ -112,7 +112,7 @@ for(Integer i = 0; i < valueOf(NUM_THREADS); i=i+1) // per thread
         (!dx_allow_int);
     `else
         (int_in[i] == 0 || int_in_process_r[i][1]
-        `ifndef SCOOOTER_DISABLE_DEBUG
+        `ifdef SCOOOTER_DEBUG
             || debug_step_w[i]
         `endif
         ); // no external interrupt or currently handled int
@@ -151,7 +151,7 @@ for(Integer i = 0; i < valueOf(NUM_THREADS); i=i+1) // per thread
         (dx_allow_int); // no interrupt in progress and incoming interrupt signal set
     `else
         (int_in[i] != 0 && !int_in_process_r[i][1]
-        `ifndef SCOOOTER_DISABLE_DEBUG
+        `ifdef SCOOOTER_DEBUG
             && !debug_step_w[i]
         `endif
         );
@@ -211,11 +211,11 @@ method Action consume_instructions(Vector#(ISSUEWIDTH, RobEntry) instructions, U
     
         if(instructions[i].epoch == epoch[inst_thread_id] && fromInteger(i) < count) begin // check that instruction is valid and has correct epoch
             Bool debug_step = False;
-            `ifndef SCOOOTER_DISABLE_DEBUG
+            `ifdef SCOOOTER_DEBUG
                 debug_step = debug_step_w[inst_thread_id];
             `endif
             Maybe#(Tuple2#(Bit#(PCLEN), Bit#(RAS_EXTRA))) debug_redirect_value = tagged Invalid;
-            `ifndef SCOOOTER_DISABLE_DEBUG
+            `ifdef SCOOOTER_DEBUG
                 Maybe#(ScoooterDebugEvent) debug_event_value = tagged Invalid;
             `endif
 
@@ -233,7 +233,7 @@ method Action consume_instructions(Vector#(ISSUEWIDTH, RobEntry) instructions, U
                 // handle exceptions
                 if(instructions[i].result matches tagged Except .e) begin
                     Bool debug_breakpoint = False;
-                    `ifndef SCOOOTER_DISABLE_DEBUG
+                    `ifdef SCOOOTER_DEBUG
                         debug_breakpoint = e == BREAKPOINT && debug_ebreakm_w[inst_thread_id];
                     `endif
 
@@ -242,7 +242,7 @@ method Action consume_instructions(Vector#(ISSUEWIDTH, RobEntry) instructions, U
                         debug_redirect_value = tagged Valid tuple2(instructions[i].pc, instructions[i].ras);
                         next_pc_local[inst_thread_id] = tuple2(instructions[i].pc, instructions[i].ras);
                         done[inst_thread_id] = True;
-                        `ifndef SCOOOTER_DISABLE_DEBUG
+                        `ifdef SCOOOTER_DEBUG
                             debug_event_value = tagged Valid ScoooterDebugEvent {
                                 dpc: {instructions[i].pc, 2'b00},
                                 cause: 1
@@ -291,7 +291,7 @@ method Action consume_instructions(Vector#(ISSUEWIDTH, RobEntry) instructions, U
                             debug_redirect_value = tagged Valid tuple2(instructions[i].next_pc, instructions[i].ras);
                             next_pc_local[inst_thread_id] = tuple2(instructions[i].next_pc, instructions[i].ras);
                             done[inst_thread_id] = True;
-                            `ifndef SCOOOTER_DISABLE_DEBUG
+                            `ifdef SCOOOTER_DEBUG
                                 debug_event_value = tagged Valid ScoooterDebugEvent {
                                     dpc: {instructions[i].next_pc, 2'b00},
                                     cause: 4
@@ -382,7 +382,7 @@ method Action consume_instructions(Vector#(ISSUEWIDTH, RobEntry) instructions, U
                     //update next_pc
                     next_pc_local[inst_thread_id] = tuple2(instructions[i].next_pc, instructions[i].ras);
 
-                    `ifndef SCOOOTER_DISABLE_DEBUG
+                    `ifdef SCOOOTER_DEBUG
                         if(debug_step) begin
                             debug_event_value = tagged Valid ScoooterDebugEvent {
                                 dpc: {instructions[i].next_pc, 2'b00},
@@ -395,7 +395,7 @@ method Action consume_instructions(Vector#(ISSUEWIDTH, RobEntry) instructions, U
                 if(debug_redirect_value matches tagged Valid .redirect) begin
                     redirect_pc_w_exc[inst_thread_id].wset(redirect);
                 end
-                `ifndef SCOOOTER_DISABLE_DEBUG
+                `ifdef SCOOOTER_DEBUG
                     if(debug_event_value matches tagged Valid .debug_event) begin
                         debug_event_w[inst_thread_id].wset(debug_event);
                     end
@@ -477,7 +477,7 @@ method Action ext_interrupt_mask(Vector#(NUM_THREADS, Bit#(3)) in);
     Vector::writeVReg(int_in, in);
 endmethod
 
-`ifndef SCOOOTER_DISABLE_DEBUG
+`ifdef SCOOOTER_DEBUG
 method Vector#(NUM_THREADS, Bit#(PCLEN)) debug_pc;
     Vector#(NUM_THREADS, Bit#(PCLEN)) value = ?;
     for(Integer i = 0; i < valueOf(NUM_THREADS); i = i + 1) begin

@@ -73,7 +73,7 @@ Wire#(Bit#(ISSUEWIDTH)) inst_in_valid <- mkWire();
 //wires to transport data from ROB
 Wire#(UInt#(TLog#(TAdd#(ROBDEPTH,1)))) rob_free_w <- mkBypassWire();
 Reg#(UInt#(TLog#(ROBDEPTH))) rob_idx_w <- mkReg(0);
-`ifndef SCOOOTER_DISABLE_DEBUG
+`ifdef SCOOOTER_DEBUG
 Wire#(Vector#(NUM_THREADS, Bool)) debug_stall_w <- mkDWire(replicate(False));
 `endif
 
@@ -197,7 +197,7 @@ rule count_possible_issue;
     Bit#(ISSUEWIDTH) can_enq_rob = pack(Vector::genWith(is_in_bound(rob_free_w)));
 
     Bit#(ISSUEWIDTH) debug_drop_mask = 0;
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
         for(Integer i = 0; i < valueOf(ISSUEWIDTH); i = i + 1) begin
             if(inst_in_valid[i] == 1 && debug_stall_w[instructions[i].thread_id]) begin
                 debug_drop_mask[i] = 1;
@@ -396,7 +396,7 @@ interface PutSC decoded_inst;
     endmethod
     method Bit#(ISSUEWIDTH) deq() = decode_deq_mask;
 endinterface
-`ifndef SCOOOTER_DISABLE_DEBUG
+`ifdef SCOOOTER_DEBUG
 method Action debug_stall(Vector#(NUM_THREADS, Bool) value) = debug_stall_w._write(value);
 `endif
 // read registers

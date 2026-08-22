@@ -56,7 +56,7 @@ interface ExecCoreIFC;
     // result bus output
     method Vector#(NUM_FU, Maybe#(Result)) res_bus;
 
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
         (* always_ready, always_enabled *)
         method Action debug_stall(Vector#(NUM_THREADS, Bool) value);
         method Bool memory_quiescent;
@@ -220,7 +220,7 @@ module mkExecCore(ExecCoreIFC);
     // provide result bus to output
     method Vector#(NUM_FU, Maybe#(Result)) res_bus = result_bus_vec;
 
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
         method Action debug_stall(Vector#(NUM_THREADS, Bool) value) = issue.debug_stall(value);
         method Bool memory_quiescent = store_buf.empty();
     `endif

@@ -11,6 +11,8 @@ import Interfaces::*;
 import Types::*;
 import Inst_Types::*;
 import GetPut::*;
+import FIFOF::*;
+import ClientServer::*;
 import Connectable :: *;
 import RWire :: *;
 import Frontend::*;
@@ -27,18 +29,19 @@ module mkSCOOOTER_riscv(Top);
     let ec <- mkExecCore();
     let be <- mkBackend();
 
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
         Vector#(NUM_THREADS, Reg#(Bool)) rg_debug_halt_pending <- replicateM(mkReg(False));
         Vector#(NUM_THREADS, Reg#(Bool)) rg_debug_capture_pending <- replicateM(mkReg(False));
-        Vector#(NUM_THREADS, Reg#(Bool)) rg_debug_dpc_override <- replicateM(mkReg(False));
+        Vector#(NUM_THREADS, Reg#(Bool)) rg_debug_entry_recorded <- replicateM(mkReg(False));
         Vector#(NUM_THREADS, Reg#(Bool)) rg_debug_halted <- replicateM(mkReg(False));
         Vector#(NUM_THREADS, Reg#(Bool)) rg_debug_step_active <- replicateM(mkReg(False));
-        Vector#(NUM_THREADS, Reg#(Bit#(3))) rg_debug_halt_cause <- replicateM(mkReg(3));
-        Vector#(NUM_THREADS, Reg#(Bit#(XLEN))) rg_debug_dpc <- replicateM(mkReg(fromInteger(valueOf(RESETVEC))));
-        Vector#(NUM_THREADS, Reg#(Bit#(XLEN))) rg_debug_dcsr <- replicateM(mkReg(32'h40000003));
+        Vector#(NUM_THREADS, Reg#(Bool)) rg_debug_havereset <- replicateM(mkReg(True));
         Vector#(NUM_THREADS, Wire#(Bool)) w_debug_halt_request <- replicateM(mkDWire(False));
         Vector#(NUM_THREADS, Wire#(Bool)) w_debug_resume_request <- replicateM(mkDWire(False));
+        Vector#(NUM_THREADS, Wire#(Bool)) w_debug_ack_havereset <- replicateM(mkDWire(False));
         Vector#(NUM_THREADS, RWire#(Bit#(PCLEN))) w_debug_resume_pc <- replicateM(mkRWire);
+        Vector#(NUM_THREADS, FIFOF#(DebugRequest)) f_debug_request <- replicateM(mkFIFOF);
+        Vector#(NUM_THREADS, FIFOF#(DebugResponse)) f_debug_response <- replicateM(mkFIFOF);
 
         function Bool debug_resume_pending();
             Bool pending = False;
@@ -48,9 +51,6 @@ module mkSCOOOTER_riscv(Top);
             return pending;
         endfunction
 
-        function Bit#(XLEN) dcsr_with_cause(Bit#(XLEN) dcsr, Bit#(3) cause);
-            return (dcsr & 32'hfffffe3f) | (zeroExtend(cause) << 6);
-        endfunction
     `endif
 
     // connect BE to FE
@@ -80,13 +80,13 @@ module mkSCOOOTER_riscv(Top);
         uncurry(be.reserve)(req);
     endrule
 
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
         rule drive_debug_control;
             Vector#(NUM_THREADS, Bool) step = ?;
             Vector#(NUM_THREADS, Bool) ebreakm = ?;
             for(Integer i = 0; i < valueOf(NUM_THREADS); i = i + 1) begin
                 step[i] = rg_debug_step_active[i];
-                ebreakm[i] = unpack(rg_debug_dcsr[i][15]);
+                ebreakm[i] = unpack(be.debug_dcsr[i][15]);
             end
             be.debug_control(step, ebreakm);
         endrule
@@ -101,23 +101,25 @@ module mkSCOOOTER_riscv(Top);
         endrule
 
         for(Integer i = 0; i < valueOf(NUM_THREADS); i = i + 1) begin
-            rule manage_debug_hart if(!rg_debug_capture_pending[i]);
+            rule manage_debug_hart if(!rg_debug_capture_pending[i] && (!rg_debug_halted[i] || !f_debug_request[i].notEmpty));
                 Bool next_pending = rg_debug_halt_pending[i];
                 Bool next_halted = rg_debug_halted[i];
                 Bool next_step_active = rg_debug_step_active[i];
 
+                if(w_debug_ack_havereset[i]) begin
+                    rg_debug_havereset[i] <= False;
+                end
+
                 if(be.debug_events[i] matches tagged Valid .debug_event) begin
                     next_pending = True;
                     next_step_active = False;
-                    rg_debug_dpc_override[i] <= True;
-                    rg_debug_dpc[i] <= debug_event.dpc;
-                    rg_debug_halt_cause[i] <= debug_event.cause;
+                    rg_debug_entry_recorded[i] <= True;
+                    be.debug_enter(fromInteger(i), debug_event.dpc, debug_event.cause);
                 end
                 else if(!rg_debug_halted[i] && w_debug_halt_request[i]) begin
                     next_pending = True;
                     next_step_active = False;
-                    rg_debug_dpc_override[i] <= False;
-                    rg_debug_halt_cause[i] <= 3;
+                    rg_debug_entry_recorded[i] <= False;
                 end
                 if(rg_debug_halt_pending[i] && be.debug_hart_quiescent(fromInteger(i)) && ec.memory_quiescent) begin
                     next_pending = False;
@@ -126,8 +128,8 @@ module mkSCOOOTER_riscv(Top);
                 if(rg_debug_halted[i] && w_debug_resume_request[i] && !w_debug_halt_request[i]) begin
                     next_pending = False;
                     next_halted = False;
-                    next_step_active = unpack(rg_debug_dcsr[i][2]);
-                    w_debug_resume_pc[i].wset(truncateLSB(rg_debug_dpc[i]));
+                    next_step_active = unpack(be.debug_dcsr[i][2]);
+                    w_debug_resume_pc[i].wset(truncateLSB(be.debug_dpc[i]));
                 end
 
                 rg_debug_halt_pending[i] <= next_pending;
@@ -137,12 +139,45 @@ module mkSCOOOTER_riscv(Top);
 
             rule capture_debug_pc if(rg_debug_capture_pending[i]);
                 rg_debug_capture_pending[i] <= False;
-                rg_debug_dpc_override[i] <= False;
                 rg_debug_halted[i] <= True;
-                if(!rg_debug_dpc_override[i]) begin
-                    rg_debug_dpc[i] <= {be.debug_pc[i], 2'b00};
+                if(w_debug_ack_havereset[i]) begin
+                    rg_debug_havereset[i] <= False;
                 end
-                rg_debug_dcsr[i] <= dcsr_with_cause(rg_debug_dcsr[i], rg_debug_halt_cause[i]);
+                if(!rg_debug_entry_recorded[i]) begin
+                    be.debug_enter(fromInteger(i), {be.debug_pc[i], 2'b00}, 3);
+                end
+                rg_debug_entry_recorded[i] <= False;
+            endrule
+        end
+
+        for(Integer i = 0; i < valueOf(NUM_THREADS); i = i + 1) begin
+            rule process_debug_request if(rg_debug_halted[i]);
+                let request = f_debug_request[i].first;
+                f_debug_request[i].deq;
+                DebugResponse response = DebugResponse { data: 0, supported: False };
+
+                if(request.regno >= 16'h1000 && request.regno <= 16'h101f) begin
+                    if(request.write) begin
+                        be.debug_write_register(fromInteger(i), truncate(request.regno), request.data);
+                        response = DebugResponse { data: 0, supported: True };
+                    end
+                    else begin
+                        let data <- be.debug_read_register(fromInteger(i), truncate(request.regno));
+                        response = DebugResponse { data: data, supported: True };
+                    end
+                end
+                else if(request.regno <= 16'h0fff) begin
+                    if(request.write) begin
+                        if(be.debug_write_csr_supported(fromInteger(i), truncate(request.regno))) begin
+                            be.debug_write_csr(fromInteger(i), truncate(request.regno), request.data);
+                            response = DebugResponse { data: 0, supported: True };
+                        end
+                    end
+                    else if(be.debug_read_csr(fromInteger(i), truncate(request.regno)) matches tagged Valid .data) begin
+                        response = DebugResponse { data: data, supported: True };
+                    end
+                end
+                f_debug_response[i].enq(response);
             endrule
         end
 
@@ -170,51 +205,21 @@ module mkSCOOOTER_riscv(Top);
         be.int_flags(Vector::map(Vector::readVReg,int_mask));
     endrule
 
-    `ifndef SCOOOTER_DISABLE_DEBUG
-        Vector#(NUM_THREADS, ScoooterDebugHartIFC) debug_hart_ports;
+    `ifdef SCOOOTER_DEBUG
+        Vector#(NUM_THREADS, DebugHartIFC) debug_hart_ports;
         for(Integer i = 0; i < valueOf(NUM_THREADS); i = i + 1) begin
-            debug_hart_ports[i] = interface ScoooterDebugHartIFC;
-            method halt_request = w_debug_halt_request[i]._write;
-            method resume_request = w_debug_resume_request[i]._write;
+            debug_hart_ports[i] = interface DebugHartIFC;
+            method haltreq = w_debug_halt_request[i]._write;
+            method resumereq = w_debug_resume_request[i]._write;
+            method ackhavereset = w_debug_ack_havereset[i]._write;
 
             method halted = rg_debug_halted[i];
             method running = !rg_debug_halted[i];
-
-            method ActionValue#(Bit#(XLEN)) read_register(Bit#(16) regno) if(rg_debug_halted[i]);
-                actionvalue
-                    if(regno >= 16'h1000 && regno <= 16'h101f) begin
-                        let value <- be.debug_read_register(fromInteger(i), truncate(regno));
-                        return value;
-                    end
-                    else if(regno == 16'h07b0) begin
-                        return rg_debug_dcsr[i];
-                    end
-                    else if(regno == 16'h07b1) begin
-                        return rg_debug_dpc[i];
-                    end
-                    else if(regno <= 16'h0fff) begin
-                        return fromMaybe(0, be.debug_read_csr(fromInteger(i), truncate(regno)));
-                    end
-                    else begin
-                        return 0;
-                    end
-                endactionvalue
-            endmethod
-
-            method Action write_register(Bit#(16) regno, Bit#(XLEN) value) if(rg_debug_halted[i]);
-                if(regno >= 16'h1000 && regno <= 16'h101f) begin
-                    be.debug_write_register(fromInteger(i), truncate(regno), value);
-                end
-                else if(regno == 16'h07b0) begin
-                    rg_debug_dcsr[i] <= 32'h40000003 | (value & 32'h0000b004);
-                end
-                else if(regno == 16'h07b1) begin
-                    rg_debug_dpc[i] <= {value[31:1], 1'b0};
-                end
-                else if(regno <= 16'h0fff) begin
-                    be.debug_write_csr(fromInteger(i), truncate(regno), value);
-                end
-            endmethod
+            method havereset = rg_debug_havereset[i];
+            interface Server abstract;
+                interface request = toPut(f_debug_request[i]);
+                interface response = toGet(f_debug_response[i]);
+            endinterface
             endinterface;
         end
     `endif
@@ -255,7 +260,7 @@ module mkSCOOOTER_riscv(Top);
     // HART ID
     method Action hart_id(Bit#(TLog#(TMul#(NUM_CPU, NUM_THREADS))) in) = be.hart_id(in);
 
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
         interface debug_harts = debug_hart_ports;
     `endif
 

@@ -36,6 +36,11 @@ module mkCSRFile(CsrFileIFC) provisos (
     Vector#(NUM_THREADS, Ehr#(2, Bit#(XLEN))) mtval <- replicateM(ehrModal(0));
     Vector#(NUM_THREADS, Ehr#(2, Bit#(XLEN))) mhartid <- replicateM(ehrModal(?));
 
+    `ifdef SCOOOTER_DEBUG
+        Vector#(NUM_THREADS, Ehr#(2, Bit#(XLEN))) dcsr <- replicateM(ehrModal(32'h40000003));
+        Vector#(NUM_THREADS, Ehr#(2, Bit#(XLEN))) dpc  <- replicateM(ehrModal(0));
+    `endif
+
     // buffer for read responses
     Reg#(Maybe#(Bit#(XLEN))) read_resp <- mkRegU();
 
@@ -67,6 +72,38 @@ module mkCSRFile(CsrFileIFC) provisos (
             default: tagged Invalid;
         endcase;
     endfunction
+
+    `ifdef SCOOOTER_DEBUG
+    function Maybe#(Ehr#(2, Bit#(XLEN))) get_debug_csr_rd(Bit#(12) addr, UInt#(thread_idx_t) thread_id);
+        return case (addr)
+            'h7b0: tagged Valid dcsr[thread_id];
+            'h7b1: tagged Valid dpc[thread_id];
+            default: get_csr_rd(addr, thread_id);
+        endcase;
+    endfunction
+
+    function Maybe#(Ehr#(2, Bit#(XLEN))) get_debug_csr_wr(Bit#(12) addr, UInt#(thread_idx_t) thread_id);
+        return case (addr)
+            'h7b0: tagged Valid dcsr[thread_id];
+            'h7b1: tagged Valid dpc[thread_id];
+            default: get_csr_wr(addr, thread_id);
+        endcase;
+    endfunction
+
+    function Bit#(XLEN) dcsr_write_value(Bit#(XLEN) current, Bit#(XLEN) value);
+        Bit#(XLEN) updated = current;
+        updated[15] = value[15]; // ebreakm
+        updated[13] = 0;         // ebreaks: S-mode is not implemented
+        updated[12] = 0;         // ebreaku: U-mode is not implemented
+        updated[2]  = value[2];  // step
+        updated[1:0] = 2'b11;    // SCOoOTER only implements M-mode
+        return updated;
+    endfunction
+
+    function Bit#(XLEN) dpc_write_value(Bit#(XLEN) value);
+        return {value[valueOf(XLEN)-1:2], 2'b00};
+    endfunction
+    `endif
 
     // read implementation
     interface Server read;
@@ -152,9 +189,9 @@ module mkCSRFile(CsrFileIFC) provisos (
             mhartid[i][1] <= extend(in) + fromInteger(i);
     endmethod
 
-    `ifndef SCOOOTER_DISABLE_DEBUG
+    `ifdef SCOOOTER_DEBUG
     method Maybe#(Bit#(XLEN)) debug_read(UInt#(thread_idx_t) thread_id, Bit#(12) addr);
-        let ehr_maybe = get_csr_rd(addr, thread_id);
+        let ehr_maybe = get_debug_csr_rd(addr, thread_id);
         if(ehr_maybe matches tagged Valid .r) begin
             return tagged Valid r[0];
         end
@@ -162,17 +199,41 @@ module mkCSRFile(CsrFileIFC) provisos (
             return tagged Invalid;
         end
     endmethod
+    method Bool debug_write_supported(UInt#(thread_idx_t) thread_id, Bit#(12) addr);
+        return isValid(get_debug_csr_wr(addr, thread_id));
+    endmethod
     method Action debug_write(UInt#(thread_idx_t) thread_id, Bit#(12) addr, Bit#(XLEN) value);
-        let ehr_maybe = get_csr_wr(addr, thread_id);
+        let ehr_maybe = get_debug_csr_wr(addr, thread_id);
         if(ehr_maybe matches tagged Valid .r) begin
             Bit#(XLEN) write_data = case(addr)
                 'h300: {0, 2'b11, 3'b0, 1'b1, 3'b0, value[3], 3'b00};
                 'h304: {0, value[11], 3'b0, value[7], 3'b0, value[3], 3'b0};
                 'h341: {value[valueOf(XLEN) - 1 : 2], 2'b00};
+                'h7b0: dcsr_write_value(r[0], value);
+                'h7b1: dpc_write_value(value);
                 default: value;
             endcase;
             r[0] <= write_data;
         end
+    endmethod
+
+    method Vector#(NUM_THREADS, Bit#(XLEN)) debug_dpc;
+        Vector#(NUM_THREADS, Bit#(XLEN)) value = ?;
+        for(Integer i = 0; i < valueOf(NUM_THREADS); i = i + 1)
+            value[i] = dpc[i][0];
+        return value;
+    endmethod
+    method Vector#(NUM_THREADS, Bit#(XLEN)) debug_dcsr;
+        Vector#(NUM_THREADS, Bit#(XLEN)) value = ?;
+        for(Integer i = 0; i < valueOf(NUM_THREADS); i = i + 1)
+            value[i] = dcsr[i][0];
+        return value;
+    endmethod
+    method Action debug_enter(UInt#(thread_idx_t) thread_id, Bit#(XLEN) pc, Bit#(3) cause);
+        dpc[thread_id][1] <= dpc_write_value(pc);
+        let dcsr_value = dcsr[thread_id][1];
+        dcsr_value[8:6] = zeroExtend(cause);
+        dcsr[thread_id][1] <= dcsr_value;
     endmethod
     `endif
 

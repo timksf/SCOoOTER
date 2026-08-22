@@ -97,6 +97,9 @@ endif
 ifeq ($(DEXIE),1)
 	EXTRA_FLAGS+=-D DEXIE
 endif
+ifeq ($(DEBUG),1)
+	EXTRA_FLAGS+=-D SCOOOTER_DEBUG
+endif
 ifeq ($(EFSRAM),1)
 	EXTRA_FLAGS+=-D EFSRAM
 endif
