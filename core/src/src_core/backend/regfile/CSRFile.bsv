@@ -37,6 +37,7 @@ module mkCSRFile(CsrFileIFC) provisos (
     Vector#(NUM_THREADS, Ehr#(2, Bit#(XLEN))) mhartid <- replicateM(ehrModal(?));
 
     `ifdef SCOOOTER_DEBUG
+        // dcsr reset: xdebugver=4, prv=M, and all writable control fields clear.
         Vector#(NUM_THREADS, Ehr#(2, Bit#(XLEN))) dcsr <- replicateM(ehrModal(32'h40000003));
         Vector#(NUM_THREADS, Ehr#(2, Bit#(XLEN))) dpc  <- replicateM(ehrModal(0));
     `endif
@@ -73,19 +74,40 @@ module mkCSRFile(CsrFileIFC) provisos (
         endcase;
     endfunction
 
+    function Bit#(XLEN) mstatus_write_value(Bit#(XLEN) value);
+        Bit#(XLEN) updated = 0;
+        updated[12:11] = 2'b11; // MPP is fixed to M-mode
+        updated[7] = 1;         // MPIE is fixed to one for direct CSR writes
+        updated[3] = value[3];  // MIE is the only directly writable field
+        return updated;
+    endfunction
+
+    function Bit#(XLEN) mie_write_value(Bit#(XLEN) value);
+        Bit#(XLEN) updated = 0;
+        updated[11] = value[11]; // MEIE
+        updated[7]  = value[7];  // MTIE
+        updated[3]  = value[3];  // MSIE
+        return updated;
+    endfunction
+
+    function Bit#(XLEN) aligned_pc_write_value(Bit#(XLEN) value);
+        // SCOoOTER has no compressed instructions, so architectural PCs are four-byte aligned.
+        return {value[valueOf(XLEN) - 1 : 2], 2'b00};
+    endfunction
+
     `ifdef SCOOOTER_DEBUG
     function Maybe#(Ehr#(2, Bit#(XLEN))) get_debug_csr_rd(Bit#(12) addr, UInt#(thread_idx_t) thread_id);
         return case (addr)
-            'h7b0: tagged Valid dcsr[thread_id];
-            'h7b1: tagged Valid dpc[thread_id];
+            'h7b0: tagged Valid dcsr[thread_id]; // dcsr
+            'h7b1: tagged Valid dpc[thread_id];  // dpc
             default: get_csr_rd(addr, thread_id);
         endcase;
     endfunction
 
     function Maybe#(Ehr#(2, Bit#(XLEN))) get_debug_csr_wr(Bit#(12) addr, UInt#(thread_idx_t) thread_id);
         return case (addr)
-            'h7b0: tagged Valid dcsr[thread_id];
-            'h7b1: tagged Valid dpc[thread_id];
+            'h7b0: tagged Valid dcsr[thread_id]; // dcsr
+            'h7b1: tagged Valid dpc[thread_id];  // dpc
             default: get_csr_wr(addr, thread_id);
         endcase;
     endfunction
@@ -101,7 +123,7 @@ module mkCSRFile(CsrFileIFC) provisos (
     endfunction
 
     function Bit#(XLEN) dpc_write_value(Bit#(XLEN) value);
-        return {value[valueOf(XLEN)-1:2], 2'b00};
+        return aligned_pc_write_value(value);
     endfunction
     `endif
 
@@ -136,9 +158,9 @@ module mkCSRFile(CsrFileIFC) provisos (
 
                     // do not write to disallowed fields
                     Bit#(XLEN) wr_data = case (request.addr)
-                        'h300: {0, 2'b11, 3'b0,     /*current_mstatus[7]*/ 1'b1, 3'b0,     request.data[3], 3'b00};
-                        'h304: {0, request.data[11], 3'b0, request.data[7], 3'b0, request.data[3], 3'b0};
-                        'h341: {truncateLSB(request.data), 2'b00};
+                        'h300: mstatus_write_value(request.data);    // mstatus
+                        'h304: mie_write_value(request.data);        // mie
+                        'h341: aligned_pc_write_value(request.data); // mepc
                         default: request.data;
                     endcase;
 
@@ -206,11 +228,11 @@ module mkCSRFile(CsrFileIFC) provisos (
         let ehr_maybe = get_debug_csr_wr(addr, thread_id);
         if(ehr_maybe matches tagged Valid .r) begin
             Bit#(XLEN) write_data = case(addr)
-                'h300: {0, 2'b11, 3'b0, 1'b1, 3'b0, value[3], 3'b00};
-                'h304: {0, value[11], 3'b0, value[7], 3'b0, value[3], 3'b0};
-                'h341: {value[valueOf(XLEN) - 1 : 2], 2'b00};
-                'h7b0: dcsr_write_value(r[0], value);
-                'h7b1: dpc_write_value(value);
+                'h300: mstatus_write_value(value);    // mstatus
+                'h304: mie_write_value(value);        // mie
+                'h341: aligned_pc_write_value(value); // mepc
+                'h7b0: dcsr_write_value(r[0], value);  // dcsr
+                'h7b1: dpc_write_value(value);         // dpc
                 default: value;
             endcase;
             r[0] <= write_data;
@@ -232,7 +254,7 @@ module mkCSRFile(CsrFileIFC) provisos (
     method Action debug_enter(UInt#(thread_idx_t) thread_id, Bit#(XLEN) pc, Bit#(3) cause);
         dpc[thread_id][1] <= dpc_write_value(pc);
         let dcsr_value = dcsr[thread_id][1];
-        dcsr_value[8:6] = zeroExtend(cause);
+        dcsr_value[8:6] = zeroExtend(cause); // dcsr.cause
         dcsr[thread_id][1] <= dcsr_value;
     endmethod
     `endif

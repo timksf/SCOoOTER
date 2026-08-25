@@ -86,7 +86,7 @@ module mkSCOOOTER_riscv(Top);
             Vector#(NUM_THREADS, Bool) ebreakm = ?;
             for(Integer i = 0; i < valueOf(NUM_THREADS); i = i + 1) begin
                 step[i] = rg_debug_step_active[i];
-                ebreakm[i] = unpack(be.debug_dcsr[i][15]);
+                ebreakm[i] = unpack(be.debug_dcsr[i][15]); // dcsr.ebreakm
             end
             be.debug_control(step, ebreakm);
         endrule
@@ -128,7 +128,7 @@ module mkSCOOOTER_riscv(Top);
                 if(rg_debug_halted[i] && w_debug_resume_request[i] && !w_debug_halt_request[i]) begin
                     next_pending = False;
                     next_halted = False;
-                    next_step_active = unpack(be.debug_dcsr[i][2]);
+                    next_step_active = unpack(be.debug_dcsr[i][2]); // dcsr.step
                     w_debug_resume_pc[i].wset(truncateLSB(be.debug_dpc[i]));
                 end
 
@@ -144,7 +144,8 @@ module mkSCOOOTER_riscv(Top);
                     rg_debug_havereset[i] <= False;
                 end
                 if(!rg_debug_entry_recorded[i]) begin
-                    be.debug_enter(fromInteger(i), {be.debug_pc[i], 2'b00}, 3);
+                    // Internal PCs omit the two fixed alignment bits; dpc stores a byte address.
+                    be.debug_enter(fromInteger(i), {be.debug_pc[i], 2'b00}, 3); // dcsr.cause=3: halt request
                 end
                 rg_debug_entry_recorded[i] <= False;
             endrule
@@ -156,6 +157,7 @@ module mkSCOOOTER_riscv(Top);
                 f_debug_request[i].deq;
                 DebugResponse response = DebugResponse { data: 0, supported: False };
 
+                // RISC-V abstract register numbers 0x1000+xN select integer register xN.
                 if(request.regno >= 16'h1000 && request.regno <= 16'h101f) begin
                     if(request.write) begin
                         be.debug_write_register(fromInteger(i), truncate(request.regno), request.data);
@@ -166,6 +168,7 @@ module mkSCOOOTER_riscv(Top);
                         response = DebugResponse { data: data, supported: True };
                     end
                 end
+                // Values below 0x1000 directly encode the 12-bit CSR address.
                 else if(request.regno <= 16'h0fff) begin
                     if(request.write) begin
                         if(be.debug_write_csr_supported(fromInteger(i), truncate(request.regno))) begin

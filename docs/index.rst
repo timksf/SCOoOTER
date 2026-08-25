@@ -19,6 +19,7 @@ SCOoOTER uses a dynamic pipeline architecture akin of modern, reordering, supers
 
    architecture/overview
    architecture/features
+   architecture/debug_support
    debug_interface
    usage/quickstart
    usage/pipeview

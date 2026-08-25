@@ -66,7 +66,7 @@ Vector#(NUM_THREADS, Wire#(Bit#(XLEN))) trap_return_w <- replicateM(mkBypassWire
 // flag to disable interrupts while one is handled
 Vector#(NUM_THREADS, Array#(Reg#(Bool))) int_in_process_r <- replicateM(mkCReg(2, False));
 
-// save next PC from previous cycle for exceptions
+// Save the next word-addressed PC; reset initialization also makes an early halt report RESETVEC.
 Vector#(NUM_THREADS, Array#(Reg#(Tuple2#(Bit#(PCLEN), Bit#(RAS_EXTRA))))) next_pc_r <- replicateM(mkCReg(2, tuple2(fromInteger(valueOf(RESETVEC) / 4), unpack(0))));
 
 // PC redirection signals for internal exceptions and external interrupts
@@ -245,7 +245,7 @@ method Action consume_instructions(Vector#(ISSUEWIDTH, RobEntry) instructions, U
                         `ifdef SCOOOTER_DEBUG
                             debug_event_value = tagged Valid ScoooterDebugEvent {
                                 dpc: {instructions[i].pc, 2'b00},
-                                cause: 1
+                                cause: 1 // dcsr.cause=1: ebreak
                             };
                         `endif
                     end
@@ -294,7 +294,7 @@ method Action consume_instructions(Vector#(ISSUEWIDTH, RobEntry) instructions, U
                             `ifdef SCOOOTER_DEBUG
                                 debug_event_value = tagged Valid ScoooterDebugEvent {
                                     dpc: {instructions[i].next_pc, 2'b00},
-                                    cause: 4
+                                    cause: 4 // dcsr.cause=4: single step
                                 };
                             `endif
                         end
@@ -386,7 +386,7 @@ method Action consume_instructions(Vector#(ISSUEWIDTH, RobEntry) instructions, U
                         if(debug_step) begin
                             debug_event_value = tagged Valid ScoooterDebugEvent {
                                 dpc: {instructions[i].next_pc, 2'b00},
-                                cause: 4
+                                cause: 4 // dcsr.cause=4: single step
                             };
                         end
                     `endif

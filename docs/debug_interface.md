@@ -2,6 +2,8 @@
 
 This is the external hardware interface for SCOoOTER debug support. It is just an
 abstract command endpoint for use with an externally supplied JTAG - DTM - DM chain.
+The corresponding core behavior is described in
+[Debug support implementation](architecture/debug_support.md).
 
 ## Enabling the interface
 

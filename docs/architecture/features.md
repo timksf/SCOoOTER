@@ -15,7 +15,8 @@ SCOoOTER supports the following features:
 Many features are configurable:
 
 Debug support is enabled by defining `SCOOOTER_DEBUG`. Its hardware interface
-is described in [`debug_interface.md`](../debug_interface.md).
+is described in [`debug_interface.md`](../debug_interface.md), and the internal
+pipeline changes are described in [`debug_support.md`](debug_support.md).
 
 | Configuration option | Explanation |
 |----------------------|-------------|

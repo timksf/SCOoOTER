@@ -183,6 +183,7 @@ module mkStoreBuffer(StoreBufferIFC);
     endinterface
 
     // signal empty/full buffer to outside
+    // Both queues must be empty before debug may expose a fully committed hart state.
     method Bool empty() = internal_buf.empty() && !pending_buf.notEmpty();
     method Bool full() = internal_buf.full();
 endmodule
