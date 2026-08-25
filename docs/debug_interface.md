@@ -1,8 +1,7 @@
 # SCOoOTER debug interface
 
-This is the external hardware interface for SCOoOTER debug support. It is an
-abstract command endpoint; it does not include JTAG, DMI, a Debug Transport
-Module, or a Debug Module.
+This is the external hardware interface for SCOoOTER debug support. It is just an
+abstract command endpoint for use with an externally supplied JTAG - DTM - DM chain.
 
 ## Enabling the interface
 
